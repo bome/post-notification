@@ -420,7 +420,7 @@ function post_notification_get_sendlog_filename() {
 }
 
 
-function post_notification_sendmail( $maildata, $addr, $code = '', $send = true, $is_test = false ) {
+function post_notification_sendmail( $maildata, $addr, $code = '', $email_id = 0, $send = true, $is_test = false ) {
 	$maildata['body'] = str_replace( '@@addr', $addr, $maildata['body'] );
 
 	$conf_url = post_notification_get_mailurl( $addr, $code );
@@ -442,19 +442,21 @@ function post_notification_sendmail( $maildata, $addr, $code = '', $send = true,
 		// For testing, write progress to a file
 		$send_log_filename = post_notification_get_sendlog_filename();
 
+		$email_id = empty($email_id) ? '' : " #$email_id";
+
 		// Check if the TO email address is already in the file
 		if ( $send && !$is_test && file_exists( $send_log_filename ) ) {
 			$contents = file_get_contents( $send_log_filename );
 			if ( strpos( $contents, "<$addr>" ) !== false ) {
 				// Address found, skip sending
 				$maildata['sent'] = false;
-				file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - REJECTING DUPLICATE: <$addr>\n", FILE_APPEND );
+				file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - REJECTING DUPLICATE:$email_id <$addr>\n", FILE_APPEND );
 				return $maildata;
 			}
 		}
 
 		if ( !$is_test ) {
-			file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - SEND: <$addr>\n", FILE_APPEND );
+			file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - SEND:$email_id <$addr>\n", FILE_APPEND );
 		}
 	}
 
@@ -498,6 +500,9 @@ function post_notification_send() {
 		$mutex = @fopen( POST_NOTIFICATION_PATH . '_temp/post_notification.lock', 'w' );
 
 		if ( ! $mutex || ! flock( $mutex, LOCK_EX | LOCK_NB, $eWouldBlock ) || $eWouldBlock ) {
+			//if ( $pn_write_send_log ) {
+			//	file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - file locked, bail out.\n", FILE_APPEND );
+			//}
 			// There is already someone mailing.
 			@fclose( $mutex );
 			return;
@@ -545,8 +550,10 @@ function post_notification_send() {
 	}
 
 	// Send mails
-	$maxsend   = get_option( 'post_notification_maxsend' );
-	$mailssent = - 1;
+	$maxsend   = (int)get_option( 'post_notification_maxsend' );
+	if ( $maxsend < 1 ) {
+		$maxsend = 30; //default
+	}
 	$endtime   = ini_get( 'max_execution_time' );
 	$currtime = time();
 	if ( $endtime != 0 ) {
@@ -563,6 +570,8 @@ function post_notification_send() {
 	$time_remain = 1;
 
 	foreach ( $posts as $post ) {
+		$last_email_id = $post->notification_sent;
+
 		//if ( get_option( 'post_notification_debug' ) == 'yes' ) {
 		//	echo '<hr />Sending post: ' . $post->id . '<br />';
 		//}
@@ -603,20 +612,24 @@ function post_notification_send() {
 		// Get the email addresses.
 		// Only send to people who we haven't sent yet.
 		// Note: we need the grouping and ordering. Otherwise we can't be sure whether we have already sent mail.
-		// FIXME: this loads all emails and act_codes into memory at once. Could be a problem with very large lists.
-		// A better way would be to get the ID's only, and retrieve email+act_code one by one.
-		$emails = $wpdb->get_results( " SELECT e.email_addr, e.id, e.act_code" . " FROM $t_emails e, $t_cats c " . " WHERE c.cat_id IN ($cat_ids) AND c.id = e.id AND e.gets_mail = 1 AND e.id >= " . $post->notification_sent .
-		                              " GROUP BY e.id " . " ORDER BY e.id ASC" );
+		// $$fb 2026-02-04: use LIMIT keyword to prevent loading all emails into memory at once.
+		$emails = $wpdb->get_results( " SELECT e.email_addr, e.id, e.act_code" . " FROM $t_emails e, $t_cats c " . " WHERE c.cat_id IN ($cat_ids) AND c.id = e.id AND e.gets_mail = 1 AND e.id > " . $last_email_id .
+		                              " GROUP BY e.id " . " ORDER BY e.id ASC LIMIT $maxsend" );
 
 		//if ( get_option( 'post_notification_debug' ) == 'yes' ) {
 		//	echo count( $emails ) . ' Emails were found.<br />';
 		//}
+		$end_reason = '';
+		$emails_sent = 0;
 		if ( $emails ) { //Check whether there are any mails to send anything.
 			if ( $pn_write_send_log ) {
 				file_put_contents( $send_log_filename, "--------------------------------------------\n"
-					. date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - START CHUNK for post #" . $post->id . " from email id " . $post->notification_sent
-					. ":  remaining emails=" . count($emails)
-					. "  maxsend=$maxsend  max_duration=" . ($endtime - time()) . "\n", FILE_APPEND );
+					. date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - START CHUNK for post #" . $post->id 
+					. ": read " . count($emails) . " emails from DB" 
+					. "  [last_email_id=$last_email_id"
+					. "  maxsend=$maxsend"
+					. "  max_duration=" . ($endtime - time()). "s"
+					. "]\n", FILE_APPEND );
 			}
 
 			//Get Data
@@ -626,28 +639,44 @@ function post_notification_send() {
 				//	echo 'Sending mail to: ' . $email->email_addr . '<br />';
 				//}
 
-				//Always save the current email ID
-				$mailssent = $email->id;
-
 				if ( $endtime != 0 ) { //if this is 0 we have as much time as we want.
 					$time_remain = $endtime - time();
 				}
-				if ( $maxsend < 1 || $time_remain < 0 ) { //Are we allowed to send any more mails?
+
+				//Are we allowed to send any more mails?
+				if ( $maxsend < 1 || $time_remain < 0 ) {
+					if ( $maxsend < 1 ) {
+						$end_reason = 'maxsend reached';
+					} else {
+						$end_reason = 'time limit';
+					}
 					break;
 				}
 
 				// actually send the mail
-				post_notification_sendmail( $maildata, $email->email_addr, $email->act_code );
+				post_notification_sendmail( $maildata, $email->email_addr, $email->act_code, $email->id );
+				$emails_sent++;
 
+				// Update last_email_id
+				$last_email_id = $email->id;
 				$maxsend --;
 			}
+
+			if ( empty( $end_reason ) ) {
+				$end_reason = 'full chunk';
+			}
+		} else {
+			// Nothing to send anymore
+			$last_email_id = -1;
+			$end_reason = 'done.';
 		}
+
 		// Update notification_sent. When we're done, set to -1.
-		$wpdb->query( " UPDATE $t_posts " . " SET " . " notification_sent = " . $mailssent . " WHERE post_id = " . $post->id );
+		$wpdb->query( " UPDATE $t_posts " . " SET " . " notification_sent = " . $last_email_id . " WHERE post_id = " . $post->id );
 
 		if ( $pn_write_send_log ) {
 			file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - END CHUNK for post #" . $post->id 
-				. ". next email id=$mailssent maxsend=$maxsend\n", FILE_APPEND );
+				. ": $emails_sent emails sent ($end_reason)  [last_email_id=$last_email_id  maxsend=$maxsend]\n", FILE_APPEND );
 		}
 
 		if ( $maxsend < 1 ) {
