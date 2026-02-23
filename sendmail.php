@@ -421,6 +421,13 @@ function post_notification_get_sendlog_filename() {
 
 
 function post_notification_sendmail( $maildata, $addr, $code = '', $email_id = 0, $send = true, $is_test = false ) {
+	if ( !empty( $addr ) ) {
+		$addr = trim( $addr );
+	}
+	if ( empty( $addr ) ) {
+		$maildata['sent'] = false;
+		return $maildata;
+	}
 	$maildata['body'] = str_replace( '@@addr', $addr, $maildata['body'] );
 
 	$conf_url = post_notification_get_mailurl( $addr, $code );
@@ -438,14 +445,14 @@ function post_notification_sendmail( $maildata, $addr, $code = '', $email_id = 0
 	}
 
 	global $pn_write_send_log;
-	if ( $pn_write_send_log ) {
+	if ( $send && $pn_write_send_log && !$is_test) {
 		// For testing, write progress to a file
 		$send_log_filename = post_notification_get_sendlog_filename();
 
 		$email_id = empty($email_id) ? '' : " #$email_id";
 
 		// Check if the TO email address is already in the file
-		if ( $send && !$is_test && file_exists( $send_log_filename ) ) {
+		if ( file_exists( $send_log_filename ) ) {
 			$contents = file_get_contents( $send_log_filename );
 			if ( strpos( $contents, "<$addr>" ) !== false ) {
 				// Address found, skip sending
@@ -454,22 +461,38 @@ function post_notification_sendmail( $maildata, $addr, $code = '', $email_id = 0
 				return $maildata;
 			}
 		}
-
-		if ( !$is_test ) {
-			file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - SEND:$email_id <$addr>\n", FILE_APPEND );
-		}
 	}
 
 	// DEBUG!!
 	// send mail to a debug address, set subject with [TEST] - $email
-	//$maildata['subject'] = '[TEST] - ' . $addr;
-	//$addr = "postnotification@bome.com";
+	$maildata['subject'] = '[TEST] - ' . $addr;
+	$addr = "postnotification@bome.com";
 	// END DEBUG CODE
 
 	if ( $send ) {
 		// Use woocommerce mailer if installed and activated in PN Settings
 		// Route via configured mailer method (WP, PN SMTP, or WC)
-		$maildata['sent'] = pn_send_mail( $addr, $maildata['subject'], $maildata['body'], $maildata['header'], array() );
+		// catch all exceptions
+		$status = 'SENT';
+		$errorMsg = "";
+		try {
+			$maildata['sent'] = pn_send_mail( $addr, $maildata['subject'], $maildata['body'], $maildata['header'], array() );
+			if ( ! $maildata['sent'] ) {
+				$status = 'FAILED';
+			}
+		} catch ( Exception $e ) {
+			$maildata['sent'] = false;
+			$status = 'EXCEPTION';
+			$errorMsg = ": " . $e->getMessage();
+		} catch ( Throwable $e ) {
+			$maildata['sent'] = false;
+			$status = 'ERROR';
+			$errorMsg = ": " . $e->getMessage();
+		}
+
+		if ( $pn_write_send_log && !$is_test ) {
+			file_put_contents( $send_log_filename, date( 'Y-m-d H:i:s' ) . " [" . getmypid() . "] - $status:$email_id <$addr>$errorMsg\n", FILE_APPEND );
+		}
 	} else {
 		$maildata['sent'] = false;
 	}
@@ -654,8 +677,10 @@ function post_notification_send() {
 				}
 
 				// actually send the mail
-				post_notification_sendmail( $maildata, $email->email_addr, $email->act_code, $email->id );
-				$emails_sent++;
+				$ret = post_notification_sendmail( $maildata, $email->email_addr, $email->act_code, $email->id );
+				if ( $ret['sent'] ) {
+					$emails_sent++;
+				}
 
 				// Update last_email_id
 				$last_email_id = $email->id;
