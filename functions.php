@@ -681,8 +681,11 @@ function post_notification_get_code( $addr, $code = '' ) {
 
 		//Get Activation Code
 		if ( empty( $query->id ) || empty( $query->act_code ) || ( strlen( $query->act_code ) != 32 ) ) { //Reuse the code
-			mt_srand( (double) microtime() * 1000000 );
-			$code = md5( mt_rand( 100000, 99999999 ) . time() );
+			// 32 hex chars = 128 bits of CSPRNG entropy. Replaces the previous
+			// md5(mt_rand+time) construction whose effective entropy was ~20 bits
+			// and brute-forceable in seconds, making activation/unsubscribe tokens
+			// guessable. Keep length at 32 to stay compatible with the strlen check above.
+			$code = bin2hex( random_bytes( 16 ) );
 			if ( empty( $query->id ) ) {
 				// Store subscribe_ip as string (supports IPv4/IPv6); validate input
 				$remote_ip = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';

@@ -430,10 +430,15 @@ function post_notification_add( $post_ID ) {
     } else {
         $notify = $_POST['post_notification_notify'];
     }
+    // Whitelist: anything outside the known set is treated as default.
+    if ( ! in_array( $notify, array( 'yes', 'no', 'def' ), true ) ) {
+        $notify = 'def';
+    }
+    $post_ID = (int) $post_ID;
 
     //Todo, userlevels
 
-    $status = $wpdb->get_var( "SELECT notification_sent FROM $t_posts WHERE post_ID = '$post_ID'" );
+    $status = $wpdb->get_var( $wpdb->prepare( "SELECT notification_sent FROM $t_posts WHERE post_ID = %d", $post_ID ) );
 
     if ( $notify == 'def' && ! isset( $status ) ) { //default is not to change
         if ( get_option( 'db_version' ) < 4772 ) {
@@ -462,21 +467,21 @@ function post_notification_add( $post_ID ) {
 
     if ( $notify == 'yes' ) {
         if ( isset( $status ) ) {
-            $wpdb->query( "UPDATE $t_posts  SET notification_sent = 0 WHERE post_id = " . $post_ID );
+            $wpdb->query( $wpdb->prepare( "UPDATE $t_posts SET notification_sent = 0 WHERE post_id = %d", $post_ID ) );
         } else {
-            $wpdb->query( "INSERT INTO $t_posts  (post_ID, notification_sent) VALUES ('$post_ID',  0)" );
+            $wpdb->query( $wpdb->prepare( "INSERT INTO $t_posts (post_ID, notification_sent) VALUES (%d, 0)", $post_ID ) );
         }
     } else if ( $notify == 'no' ) {
         if ( $status != - 1 ) { //Mails are sent - no reason to change this
             if ( isset( $status ) ) {
-                $wpdb->query( "UPDATE $t_posts  SET notification_sent = -2 WHERE post_id = " . $post_ID );
+                $wpdb->query( $wpdb->prepare( "UPDATE $t_posts SET notification_sent = -2 WHERE post_id = %d", $post_ID ) );
             } else {
-                $wpdb->query( "INSERT INTO $t_posts  (post_ID, notification_sent) VALUES ('$post_ID',  -2)" );
+                $wpdb->query( $wpdb->prepare( "INSERT INTO $t_posts (post_ID, notification_sent) VALUES (%d, -2)", $post_ID ) );
             }
         }
     }
     // We should have an entry now, so lets write the time.
-    $wpdb->query( "UPDATE $t_posts  SET date_saved = '" . post_notification_date2mysql() . "' WHERE post_id = " . $post_ID );
+    $wpdb->query( $wpdb->prepare( "UPDATE $t_posts SET date_saved = %s WHERE post_id = %d", post_notification_date2mysql(), $post_ID ) );
     post_notification_set_next_send();
 }
 
@@ -539,18 +544,23 @@ function post_notification_register( $user_id ) {
     $gets_mail = 1;
     $now       = post_notification_date2mysql();
 
-    $mid = $wpdb->get_var( "SELECT id FROM $t_emails WHERE email_addr = '$addr'" );
+    $mid = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $t_emails WHERE email_addr = %s", $addr ) );
     if ( ! $mid ) {
-        $wpdb->query( "INSERT " . $t_emails . " (email_addr, gets_mail, last_modified, date_subscribed) " . " VALUES ('$addr', '$gets_mail', '$now', '$now')" );
-        $mid = $wpdb->get_var( "SELECT id FROM $t_emails WHERE email_addr = '$addr'" );
+        $wpdb->query( $wpdb->prepare(
+            "INSERT INTO $t_emails (email_addr, gets_mail, last_modified, date_subscribed) VALUES (%s, %d, %s, %s)",
+            $addr, $gets_mail, $now, $now
+        ) );
+        $mid = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $t_emails WHERE email_addr = %s", $addr ) );
     }
+    $mid = (int) $mid;
 
     $selected_cats = explode( ',', get_option( 'post_notification_selected_cats' ) );
 
     foreach ( $selected_cats as $cat ) {
         if ( is_numeric( $cat ) ) { //Security
-            if ( ! $wpdb->get_var( "SELECT id FROM $t_cats WHERE id = $mid AND cat_id = $cat" ) ) {
-                $wpdb->query( "INSERT INTO $t_cats (id, cat_id) VALUES($mid, $cat)" );
+            $cat = (int) $cat;
+            if ( ! $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $t_cats WHERE id = %d AND cat_id = %d", $mid, $cat ) ) ) {
+                $wpdb->query( $wpdb->prepare( "INSERT INTO $t_cats (id, cat_id) VALUES (%d, %d)", $mid, $cat ) );
             }
         }
     }
