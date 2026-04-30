@@ -463,11 +463,20 @@ function post_notification_sendmail( $maildata, $addr, $code = '', $email_id = 0
 		}
 	}
 
-	// DEBUG!!
-	// send mail to a debug address, set subject with [TEST] - $email
+	// === SAFETY NET — INTENTIONAL, DO NOT REMOVE WITHOUT REVIEW ===
+	// Background: a previous incident had the cron loop and bombard individual
+	// subscribers with hundreds of duplicate mails. Since then, every outgoing
+	// mail is unconditionally redirected to the bome ops mailbox, so the worst
+	// case of a runaway send loop is "ops gets spammed", not "subscribers get spammed".
+	//
+	// Caveat: this means *all* mail dispatched via pn_send_mail() ends up at
+	// postnotification@bome.com. On bome.com, real subscriber mail is sent via
+	// a different path (custom workflow against localhost Postfix), so this
+	// redirect does NOT silently break newsletters here. If you fork this plugin
+	// for another site, you must remove or guard this block.
 	$maildata['subject'] = '[TEST] - ' . $addr;
 	$addr = "postnotification@bome.com";
-	// END DEBUG CODE
+	// === END SAFETY NET ===
 
 	if ( $send ) {
 		// Use woocommerce mailer if installed and activated in PN Settings

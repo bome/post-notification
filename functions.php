@@ -676,7 +676,7 @@ function post_notification_get_code( $addr, $code = '' ) {
 	global $wpdb;
 	if ( strlen( $code ) != 32 ) {
 		$t_emails = $wpdb->prefix . 'post_notification_emails';
-		$query    = $wpdb->get_results( "SELECT id, act_code FROM $t_emails WHERE email_addr = '" . $addr . "'" );
+		$query    = $wpdb->get_results( $wpdb->prepare( "SELECT id, act_code FROM $t_emails WHERE email_addr = %s", $addr ) );
 		//$query    = $query[0];
 
 		//Get Activation Code
@@ -698,7 +698,11 @@ function post_notification_get_code( $addr, $code = '' ) {
 				);
 			} else {
 				$wpdb->query(
-					"UPDATE $t_emails SET act_code = '$code' WHERE email_addr = '" . $addr . "'"
+					$wpdb->prepare(
+						"UPDATE $t_emails SET act_code = %s WHERE email_addr = %s",
+						$code,
+						$addr
+					)
 				);
 			}
 		} else {
