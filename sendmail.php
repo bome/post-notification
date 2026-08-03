@@ -358,19 +358,21 @@ function pn_email_sanitize_html( string $html, string $base = '' ): string {
 	//$logger && $logger->debug( 'pn_email_sanitize_html:', [ 'saveHTML-len' => strlen($out) ] );
 
 	// allow only email-friendly tags + a minimal style attr
+	// $$fb: allow class tag, will be replaced by woocommerce's/WP's Emogrifier
 	$allowed   = [
-		'a'      => [ 'href' => true, 'title' => true, 'target' => true, 'rel' => true, 'style' => true ],
-		'p'      => [ 'style' => true ],
+		'a'      => [ 'href' => true, 'title' => true, 'class' => true, 'target' => true, 'rel' => true, 'style' => true ],
+		'p'      => [ 'style' => true, 'class' => true ],
 		'br'     => [],
 		'strong' => [],
 		'em'     => [],
 		'b'      => [],
 		'i'      => [],
 		'u'      => [],
-		'span'   => [ 'style' => true ],
-		'ul'     => [ 'style' => true ],
-		'ol'     => [ 'style' => true ],
-		'li'     => [ 'style' => true ],
+		'span'   => [ 'style' => true, 'class' => true ],
+		'ul'     => [ 'style' => true, 'class' => true ],
+		'ol'     => [ 'style' => true, 'class' => true ],
+		'li'     => [ 'style' => true, 'class' => true ],
+		'pre'     => [ 'style' => true, 'class' => true ],
 		'img'    => [
 			'src'    => true,
 			'alt'    => true,
@@ -378,11 +380,12 @@ function pn_email_sanitize_html( string $html, string $base = '' ): string {
 			'height' => true,
 			'style'  => true,
 			'border' => true,
+			'class' => true
 		],
-		'h1'     => [ 'style' => true ],
-		'h2'     => [ 'style' => true ],
-		'h3'     => [ 'style' => true ],
-		'hr'     => [ 'style' => true ],
+		'h1'     => [ 'style' => true, 'class' => true ],
+		'h2'     => [ 'style' => true, 'class' => true ],
+		'h3'     => [ 'style' => true, 'class' => true ],
+		'hr'     => [ 'style' => true, 'class' => true ],
 		'table'  => [
 			'width'       => true,
 			'cellpadding' => true,
@@ -391,10 +394,11 @@ function pn_email_sanitize_html( string $html, string $base = '' ): string {
 			'align'       => true,
 			'role'        => true,
 			'style'       => true,
+			'class' => true
 		],
-		'tbody'  => [],
-		'tr'     => [],
-		'td'     => [ 'width' => true, 'align' => true, 'valign' => true, 'style' => true ],
+		'tbody'  => [ 'style' => true, 'class' => true ],
+		'tr'     => [ 'style' => true, 'class' => true ],
+		'td'     => [ 'width' => true, 'align' => true, 'valign' => true, 'style' => true, 'class' => true ],
 	];
 	$sanitized = wp_kses( $out, $allowed );
 
@@ -463,20 +467,10 @@ function post_notification_sendmail( $maildata, $addr, $code = '', $email_id = 0
 		}
 	}
 
-	// === SAFETY NET — INTENTIONAL, DO NOT REMOVE WITHOUT REVIEW ===
-	// Background: a previous incident had the cron loop and bombard individual
-	// subscribers with hundreds of duplicate mails. Since then, every outgoing
-	// mail is unconditionally redirected to the bome ops mailbox, so the worst
-	// case of a runaway send loop is "ops gets spammed", not "subscribers get spammed".
-	//
-	// Caveat: this means *all* mail dispatched via pn_send_mail() ends up at
-	// postnotification@bome.com. On bome.com, real subscriber mail is sent via
-	// a different path (custom workflow against localhost Postfix), so this
-	// redirect does NOT silently break newsletters here. If you fork this plugin
-	// for another site, you must remove or guard this block.
-	$maildata['subject'] = '[TEST] - ' . $addr;
-	$addr = "postnotification@bome.com";
-	// === END SAFETY NET ===
+	// === FOR TESTING ONLY ===
+	//$maildata['subject'] = '[TEST] - ' . $addr;
+	//$addr = "postnotification@bome.com";
+	// === END FOR TESTING ONLY ===
 
 	if ( $send ) {
 		// Use woocommerce mailer if installed and activated in PN Settings
